@@ -42,7 +42,7 @@ setup(
     version=version,
     author=author,
     author_email=email,
-    description="Sponsor text that opens the image, plus friend links for sapic.",
+    description="Sponsor dock with images, QR codes, friend links and a thanks list for sapic.",
     long_description=_get_readme(),
     long_description_content_type="text/x-rst",
     url="https://github.com/sapicd/site-extra",

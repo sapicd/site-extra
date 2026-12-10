@@ -93,6 +93,11 @@ def test_nav_blocks_are_ordered_sponsor_then_friends():
 
 
 # -- sponsor -----------------------------------------------------------
+def _dock_images(dock):
+    """每张图都套了一层 group，保证各占一行；这里把它拆平好断言。"""
+    return [child for group in dock["children"] for child in group.get("children", [])]
+
+
 def test_sponsor_renders_a_dock_with_image_and_link():
     config = {
         "sponsor_text": "Buy me a coffee",
@@ -104,7 +109,7 @@ def test_sponsor_renders_a_dock_with_image_and_link():
     assert dock["type"] == "dock"
     #: 贴边竖排的就是这段文案。
     assert dock["text"] == "Buy me a coffee"
-    image = dock["children"][0]
+    (image,) = _dock_images(dock)
     assert image["type"] == "image"
     assert image["src"] == "https://img.example.com/qr.png"
     assert image["height"] == site_extra.SPONSOR_IMAGE_HEIGHT
@@ -112,12 +117,51 @@ def test_sponsor_renders_a_dock_with_image_and_link():
     assert image["href"] == "https://afdian.com/a/example"
 
 
+def test_sponsor_renders_multiple_images_in_order():
+    config = {
+        "sponsor_images": "# 微信\nhttps://img.example.com/wx.png\nhttps://img.example.com/alipay.png",
+        "sponsor_link": "https://afdian.com/a/example",
+    }
+    dock = site_extra.slot_nav(context={"config": config})[0]
+
+    assert dock["type"] == "dock"
+    images = _dock_images(dock)
+    assert [image["src"] for image in images] == [
+        "https://img.example.com/wx.png",
+        "https://img.example.com/alipay.png",
+    ]
+    #: 链接对每张图都生效。
+    assert {image["href"] for image in images} == {"https://afdian.com/a/example"}
+
+
+def test_sponsor_images_stop_at_limit():
+    config = {
+        "sponsor_images": "\n".join(
+            "https://img.example.com/%d.png" % i
+            for i in range(site_extra.MAX_SPONSOR_IMAGES + 3)
+        )
+    }
+    dock = site_extra.slot_nav(context={"config": config})[0]
+    assert len(_dock_images(dock)) == site_extra.MAX_SPONSOR_IMAGES
+
+
+def test_sponsor_images_win_over_the_legacy_single_image():
+    config = {
+        "sponsor_images": "https://img.example.com/new.png",
+        "sponsor_image": "https://img.example.com/old.png",
+    }
+    dock = site_extra.slot_nav(context={"config": config})[0]
+    assert [image["src"] for image in _dock_images(dock)] == [
+        "https://img.example.com/new.png"
+    ]
+
+
 def test_sponsor_image_without_link_is_display_only():
     dock = site_extra.slot_nav(
         context={"config": {"sponsor_image": "https://img.example.com/qr.png"}}
     )[0]
 
-    image = dock["children"][0]
+    (image,) = _dock_images(dock)
     assert "href" not in image
     #: 没写文案时手把用默认文字，入口不会变成一条空条。
     assert dock["text"] == site_extra.DEFAULT_SPONSOR_TEXT
@@ -147,6 +191,75 @@ def test_sponsor_text_alone_stays_plain_text():
     assert nodes == [{"type": "text", "text": "Thanks"}]
 
 
+# -- codes -------------------------------------------------------------
+def test_codes_use_preview_links_without_layout_images():
+    config = {
+        "codes": "微信群 | https://img.example.com/group.png\nhttps://img.example.com/site.png",
+    }
+    nodes = site_extra.slot_nav(context={"config": config})
+    group = next(node for node in nodes if node.get("title") == "扫码")
+
+    first, second = group["children"]
+    #: 名称是触发点，图片只在光箱里出现，页脚不铺缩略图。
+    assert first == {
+        "type": "link",
+        "text": "微信群",
+        "preview_src": "https://img.example.com/group.png",
+    }
+    assert second["text"] == site_extra.DEFAULT_CODE_TEXT
+    assert second["preview_src"] == "https://img.example.com/site.png"
+
+
+def test_codes_stop_at_limit_and_skip_empty_rows():
+    text = "\n".join(
+        "C%d | https://img.example.com/%d.png" % (i, i)
+        for i in range(site_extra.MAX_CODES + 3)
+    )
+    nodes = site_extra.slot_nav(context={"config": {"codes": text}})
+    group = nodes[0]
+    assert len(group["children"]) == site_extra.MAX_CODES
+
+    #: 只有名称没有图片的行走不了光箱，直接跳过。
+    assert site_extra.slot_nav(context={"config": {"codes": "空 |"}}) == []
+
+
+# -- thanks ------------------------------------------------------------
+def test_thanks_render_one_inline_line():
+    config = {"thanks": "Alice | 赞助 50 元\nBob\n| 匿名咖啡"}
+    nodes = site_extra.slot_nav(context={"config": config})
+    group = next(node for node in nodes if node.get("title") == "鸣谢")
+
+    #: 一条 text 节点并排显示，别一行一个把页脚拉长。
+    assert group["children"] == [
+        {
+            "type": "text",
+            "text": "Alice（赞助 50 元）、Bob、匿名咖啡",
+            "muted": True,
+        }
+    ]
+
+
+def test_thanks_stop_at_limit():
+    text = "\n".join("N%d | 说明" % i for i in range(site_extra.MAX_THANKS + 3))
+    nodes = site_extra.slot_nav(context={"config": {"thanks": text}})
+    (line,) = nodes[0]["children"]
+
+    assert line["text"].endswith("N%d（说明）" % (site_extra.MAX_THANKS - 1))
+    assert "N%d" % site_extra.MAX_THANKS not in line["text"]
+
+
+def test_nav_block_order_is_sponsor_codes_friends_thanks():
+    config = {
+        "sponsor_images": "https://img.example.com/qr.png",
+        "codes": "群 | https://img.example.com/group.png",
+        "friends": "A | https://a.example.com",
+        "thanks": "Alice | 咖啡",
+    }
+    nodes = site_extra.slot_nav(context={"config": config})
+    assert nodes[0]["type"] == "dock"
+    assert [node.get("title") for node in nodes[1:]] == ["扫码", "友情链接", "鸣谢"]
+
+
 # -- host cleaner (needs the sapic source tree on PYTHONPATH) -----------
 def test_nav_nodes_pass_host_cleaner_and_drop_unsafe_links():
     ui = pytest.importorskip("sapic.libs.ui")
@@ -171,7 +284,7 @@ def test_sponsor_dock_survives_the_host_cleaner():
             "config": {
                 "sponsor_text": "Sponsor",
                 "sponsor_link": "https://afdian.com/a/example",
-                "sponsor_image": "/raw/qr.png",
+                "sponsor_images": "/raw/qr.png\nhttps://img.example.com/pay.png",
             }
         }
     )
@@ -179,9 +292,12 @@ def test_sponsor_dock_survives_the_host_cleaner():
 
     assert dock["type"] == "dock"
     assert dock["text"] == "Sponsor"
-    image = dock["children"][0]
-    assert image["src"] == "/raw/qr.png"
-    assert image["href"] == "https://afdian.com/a/example"
+    images = _dock_images(dock)
+    assert [image["src"] for image in images] == [
+        "/raw/qr.png",
+        "https://img.example.com/pay.png",
+    ]
+    assert {image["href"] for image in images} == {"https://afdian.com/a/example"}
 
 
 def test_unsafe_sponsor_image_leaves_an_empty_panel():
@@ -193,4 +309,29 @@ def test_unsafe_sponsor_image_leaves_an_empty_panel():
 
     #: 伪协议地址过不了校验，图片被丢掉；悬浮块本身还留着，只是没有内容。
     assert cleaned[0]["type"] == "dock"
-    assert cleaned[0]["children"] == []
+    assert _dock_images(cleaned[0]) == []
+
+
+def test_codes_and_thanks_survive_the_host_cleaner():
+    ui = pytest.importorskip("sapic.libs.ui")
+    nodes = site_extra.slot_nav(
+        context={
+            "config": {
+                "codes": "OK | https://img.example.com/ok.png\nBad | javascript:alert(1)",
+                "thanks": "Alice | 赞助 50 元",
+            }
+        }
+    )
+    cleaned = ui.clean_tree(nodes, actions=set())
+
+    codes = next(node for node in cleaned if node.get("title") == "扫码")
+    #: 伪协议图片过不了清洗，整条链接被丢掉。
+    assert [item["preview_src"] for item in codes["children"]] == [
+        "https://img.example.com/ok.png"
+    ]
+    assert codes["children"][0]["target"] == "self"
+
+    thanks = next(node for node in cleaned if node.get("title") == "鸣谢")
+    assert thanks["children"] == [
+        {"type": "text", "text": "Alice（赞助 50 元）", "muted": True}
+    ]
