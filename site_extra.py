@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from urllib.parse import urlparse
 
-__version__ = "0.5.1"
+__version__ = "0.1.0"
 __author__ = "staugur <me@tcw.im>"
 __description__ = "站点外挂：赞助手把、二维码、友情链接与鸣谢"
 __hookname__ = "站点外挂"
